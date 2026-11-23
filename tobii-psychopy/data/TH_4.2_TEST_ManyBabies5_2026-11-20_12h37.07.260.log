@@ -1,0 +1,29 @@
+19.2272 	WARNING 	Trailing spaces were removed from the data file path 'C:\Users\lillab\Desktop\mb5-experiments\tobii-psychopy\data/TH_4.2_TEST_ManyBabies5_2026-11-20_12h37.07.260', it will be saved as 'C:\Users\lillab\Desktop\mb5-experiments\tobii-psychopy\data\TH_4.2_TEST_ManyBabies5_2026-11-20_12h37.07.260'.
+24.3023 	WARNING 	Using `sdl2` for audio playback via `ffpyplayer`. This is not recommended for applications requiring precise audio-visual synchronization.
+24.4758 	WARNING 	No default speaker specified in Preferences / Hardware, using first speaker found: EV2480 (NVIDIA High Definition Audio)
+24.5592 	WARNING 	No default speaker specified in Preferences / Hardware, using first speaker found: EV2480 (NVIDIA High Definition Audio)
+24.5720 	WARNING 	Using `sdl2` for audio playback via `ffpyplayer`. This is not recommended for applications requiring precise audio-visual synchronization.
+24.5722 	WARNING 	No default speaker specified in Preferences / Hardware, using first speaker found: EV2480 (NVIDIA High Definition Audio)
+24.6146 	WARNING 	Using `sdl2` for audio playback via `ffpyplayer`. This is not recommended for applications requiring precise audio-visual synchronization.
+24.6148 	WARNING 	No default speaker specified in Preferences / Hardware, using first speaker found: EV2480 (NVIDIA High Definition Audio)
+4.0686 	DATA 	Keypress: space
+5.8689 	DATA 	Keypress: space
+33.1211 	DATA 	Keypress: space
+67.6578 	DATA 	Keypress: space
+73.5539 	DATA 	Keypress: space
+77.9582 	DATA 	Keypress: space
+85.5254 	DATA 	Keypress: space
+102.9604 	DATA 	Keypress: space
+113.9949 	DATA 	Keypress: space
+131.5463 	DATA 	Keypress: space
+134.0144 	DATA 	Keypress: space
+139.7812 	DATA 	Keypress: space
+149.7981 	DATA 	Keypress: space
+177.3506 	DATA 	Keypress: space
+179.5341 	DATA 	Keypress: space
+184.6684 	DATA 	Keypress: space
+209.0536 	DATA 	Keypress: space
+279.2617 	DATA 	Mouse: Left button down, pos=(751,464)
+279.3433 	DATA 	Mouse:  Left button up, pos=(751,464)
+280.7598 	DATA 	Keypress: space
+299.0782 	DATA 	Keypress: escape
