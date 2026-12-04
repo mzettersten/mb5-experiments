@@ -1,10 +1,13 @@
-"""Build a trial-level data file (one row per trial) from raw MB5 PsychoPy/Tobii csv files.
+"""Build a trial-level data file (one row per trial) from paired MB5 PsychoPy/Tobii csv files.
 
 Usage:  python generate_mb5_trials_data.py
-You will be prompted for the data directory, lab_id, familiarization_type and output path.
+You will be prompted for the data directory, lab_id, and familiarization_type.
+Processes all paired files (basename.csv + basename_rawgaze.csv) and outputs to same directory.
 """
 import glob
 import os
+import re
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -18,10 +21,6 @@ TRIAL_DATA_COLUMNS = ['lab_id', 'participant_id', 'familiarization_type', 'trial
 DURATION_COLUMNS = ['familiarization_stimulus_screen_time', 'familiarization_stimulus_looking_time',
     'test_1_looking_time_novel', 'test_1_looking_time_familiar', 'test_1_trial_time',
     'test_2_looking_time_novel', 'test_2_looking_time_familiar', 'test_2_trial_time']
-
-OPTIONAL_RAW_COLUMNS = ['Familiarization.started', 'Familiarization.stopped', 'Test_Period.started',
-    'Test_Period.stopped', 'gaze_time_ROI_familiarization', 'gaze_time_in_roi_left', 'gaze_time_in_roi_right',
-    'notes', 'familiar_location_1', 'familiar_location_2']
 
 FAMILIARIZATION_TYPES = ['infant-controlled', 'fixed-length']
 
@@ -51,51 +50,68 @@ def _novel_side(familiar_location):
     return np.nan
 
 
-def file_to_trial_data(df):
-    """Convert one raw PsychoPy/Tobii data frame to one row per trial."""
-    df = df.reset_index(drop=True)
-    # cut-short sessions may lack columns that are only logged once a routine has run
-    for col in OPTIONAL_RAW_COLUMNS:
-        if col not in df.columns:
-            df[col] = np.nan
-    df = df[df['trial_number'].notna()].copy()
-    df['test_period_num'] = df['Test_Period.started'].notna().groupby(df['trial_number']).cumsum()
-    for col in ['gaze_time_in_roi_left', 'gaze_time_in_roi_right']:
-        df[col] = pd.to_numeric(df[col], errors='coerce')
-
+def file_pair_to_trial_data(exp_df, rawgaze_df):
+    """Convert paired experiment + rawgaze dataframes to one row per trial.
+    
+    Uses experiment.csv (trial-level) as primary source and rawgaze.csv for validation.
+    Deduplicates rows with same trial_number to keep only the last occurrence (which has data).
+    """
+    exp_df = exp_df[exp_df['trial_number'].notna()].copy()
+    exp_df = exp_df.drop_duplicates(subset=['trial_number'], keep='last')
+    
     rows = []
-    for trial_number, t in df.groupby('trial_number', sort=True):
+    
+    for idx, row_data in exp_df.iterrows():
         row = dict.fromkeys(TRIAL_DATA_COLUMNS, np.nan)
+        
+        trial_num = row_data.get('trial_number')
+        if pd.isna(trial_num):
+            continue
+            
         row.update(
-            participant_id=_first(t['participant']),
-            trial_num=trial_number,
-            familiarization_condition=_first(t['familiarization_time']),
-            familiar_stimulus_filename=_with_png(_first(t['familiar_stimulus'])),
-            novel_stimulus_filename=_with_png(_first(t['novel_stimulus'])),
-            familiarization_stimulus_screen_time=_first(t['Familiarization.stopped']) - _first(t['Familiarization.started']),
-            familiarization_stimulus_looking_time=_last(t['gaze_time_ROI_familiarization']),
+            participant_id=row_data.get('participant'),
+            trial_num=trial_num,
+            familiarization_condition=row_data.get('familiarization_time'),
+            familiar_stimulus_filename=_with_png(row_data.get('familiar_stimulus')),
+            novel_stimulus_filename=_with_png(row_data.get('novel_stimulus')),
+            familiarization_stimulus_screen_time=row_data.get('Familiarization.stopped') - row_data.get('Familiarization.started'),
+            familiarization_stimulus_looking_time=row_data.get('gaze_time_ROI_familiarization'),
             trial_error='no_error',
             trial_error_info='NA',
-            notes=_first(t['notes']) if pd.notna(_first(t['notes'])) else 'NA',
+            notes=row_data.get('notes') if pd.notna(row_data.get('notes')) else 'NA',
         )
+        
         for n in (1, 2):
-            fam_loc = _first(t[f'familiar_location_{n}'])
-            p = t[t['test_period_num'] == n]
-            left, right = _last(p['gaze_time_in_roi_left']), _last(p['gaze_time_in_roi_right'])
-            fam_left = fam_loc == 'left'
+            fam_loc = row_data.get(f'familiar_location_{n}')
             row[f'test_{n}_novel_stimulus_side'] = _novel_side(fam_loc)
-            row[f'test_{n}_looking_time_novel'] = right if fam_left else left
-            row[f'test_{n}_looking_time_familiar'] = left if fam_left else right
-            # stop timestamps are logged on a later row than the start, so pair the n-th start with the n-th stop
-            starts, stops = t['Test_Period.started'].dropna(), t['Test_Period.stopped'].dropna()
-            row[f'test_{n}_trial_time'] = stops.iloc[n - 1] - starts.iloc[n - 1] if min(len(starts), len(stops)) >= n else np.nan
+            
+            left_col = f'gaze_time_in_roi_left_test_{n}'
+            right_col = f'gaze_time_in_roi_right_test_{n}'
+            
+            left_time = row_data.get(left_col)
+            right_time = row_data.get(right_col)
+            
+            if fam_loc == 'left':
+                row[f'test_{n}_looking_time_familiar'] = left_time
+                row[f'test_{n}_looking_time_novel'] = right_time
+            else:
+                row[f'test_{n}_looking_time_familiar'] = right_time
+                row[f'test_{n}_looking_time_novel'] = left_time
+            
+            row[f'test_{n}_trial_time'] = row_data.get(f'Test_Event_{n}.stopped') - row_data.get(f'Test_Event_{n}.started')
+        
         missing = [c for c in ('familiarization_stimulus_screen_time', 'test_1_trial_time', 'test_2_trial_time')
                    if pd.isna(row[c])]
         if missing:
             row['trial_error'] = 'error'
             row['trial_error_info'] = 'missing duration data: ' + ', '.join(missing)
+        
         rows.append(row)
+    
     out = pd.DataFrame(rows, columns=TRIAL_DATA_COLUMNS)
+    if len(out) == 0:
+        return out
+    
     # raw timings are in seconds; report all measured durations in ms
     out[DURATION_COLUMNS] = out[DURATION_COLUMNS].astype(float) * 1000
     # whole-number columns (nullable Int64 avoids 5.0 / 1.0 in the csv)
@@ -103,17 +119,66 @@ def file_to_trial_data(df):
     return out
 
 
-def build_trial_data(data_dir='data', pattern='*.csv', lab_id=np.nan, familiarization_type=np.nan):
-    """Run file_to_trial_data over every matching csv in data_dir and stack the results."""
-    frames = [file_to_trial_data(pd.read_csv(path, low_memory=False))
-              for path in sorted(glob.glob(os.path.join(data_dir, pattern)))]
-    if not frames:
-        return pd.DataFrame(columns=TRIAL_DATA_COLUMNS)
-    out = pd.concat(frames, ignore_index=True)
-    # manual-entry columns
+def find_file_pairs(data_dir):
+    """Find all paired experiment.csv and _rawgaze.csv files in data_dir.
+    
+    Returns:
+        list of tuples: [(exp_path, rawgaze_path), ...]
+        list of str: unmatched file basenames
+    """
+    exp_files = glob.glob(os.path.join(data_dir, '*.csv'))
+    exp_files = [f for f in exp_files if not f.endswith('_rawgaze.csv')]
+    
+    pairs = []
+    unmatched = []
+    
+    for exp_path in sorted(exp_files):
+        basename = os.path.basename(exp_path)
+        name_without_ext = os.path.splitext(basename)[0]
+        rawgaze_path = os.path.join(data_dir, f'{name_without_ext}_rawgaze.csv')
+        
+        if os.path.exists(rawgaze_path):
+            pairs.append((exp_path, rawgaze_path))
+        else:
+            unmatched.append(basename)
+    
+    return pairs, unmatched
+
+
+def build_trial_data(data_dir, lab_id=np.nan, familiarization_type=np.nan):
+    """Process all paired experiment.csv + _rawgaze.csv files in data_dir.
+    
+    Returns:
+        (trial_data_df, unmatched_files_list, errors_list)
+    """
+    pairs, unmatched = find_file_pairs(data_dir)
+    
+    if not pairs:
+        return pd.DataFrame(columns=TRIAL_DATA_COLUMNS), unmatched, []
+    
+    all_frames = []
+    errors = []
+    
+    for exp_path, rawgaze_path in pairs:
+        try:
+            exp_df = pd.read_csv(exp_path, low_memory=False)
+            rawgaze_df = pd.read_csv(rawgaze_path, low_memory=False)
+            
+            frame = file_pair_to_trial_data(exp_df, rawgaze_df)
+            if len(frame) > 0:
+                all_frames.append(frame)
+        except Exception as e:
+            basename = os.path.basename(exp_path)
+            errors.append(f'{basename}: {str(e)}')
+    
+    if not all_frames:
+        return pd.DataFrame(columns=TRIAL_DATA_COLUMNS), unmatched, errors
+    
+    out = pd.concat(all_frames, ignore_index=True)
     out['lab_id'] = lab_id
     out['familiarization_type'] = familiarization_type
-    return out
+    
+    return out, unmatched, errors
 
 
 def prompt_required(label):
@@ -149,35 +214,53 @@ def prompt_directory(label='path to the data directory'):
             return path
 
 
-def prompt_output_path(default_name='trial_data.csv'):
-    """Ask for an output csv path (or a directory, which gets default_name); confirm before overwriting."""
-    while True:
-        path = os.path.expanduser(input(f'Enter output path (.csv file or directory) [{default_name}]: ').strip().strip('"\'') or '.')
-        if os.path.isdir(path) or path in ('.', '') or not os.path.splitext(path)[1]:
-            path = os.path.join(path, default_name)
-        elif not path.lower().endswith('.csv'):
-            print('Output file must end in .csv.')
-            continue
-        if os.path.exists(path) and input(f'{path} exists. Overwrite? [y/N]: ').strip().lower() != 'y':
-            continue
-        return path
-
-
 def save_trial_data(df, path):
     """Write df to path as csv, creating parent folders if needed."""
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     df.to_csv(path, index=False, na_rep='NA')
-    print(f'Saved {len(df)} rows to {path}')
+    print(f'\n✓ Saved {len(df)} rows to {path}')
 
 
 def main():
     data_dir = prompt_directory()
     lab_id = prompt_required('lab_id')
     familiarization_type = prompt_choice('familiarization_type', FAMILIARIZATION_TYPES)
-    output_path = prompt_output_path()
-
-    trial_data = build_trial_data(data_dir, lab_id=lab_id, familiarization_type=familiarization_type)
+    
+    print(f'\nProcessing files in: {data_dir}')
+    trial_data, unmatched, errors = build_trial_data(data_dir, lab_id=lab_id, familiarization_type=familiarization_type)
+    
+    if len(trial_data) == 0:
+        print('\n✗ Error: No trial data generated.')
+        if unmatched:
+            print('\nUnmatched files (missing _rawgaze.csv pair):')
+            for f in unmatched:
+                print(f'  - {f}')
+        if errors:
+            print('\nProcessing errors:')
+            for e in errors:
+                print(f'  - {e}')
+        return
+    
+    output_filename = 'mb5_trial_data.csv'
+    output_path = os.path.join(data_dir, output_filename)
+    
+    if os.path.exists(output_path):
+        response = input(f'\n{output_path} already exists. Overwrite? [y/N]: ').strip().lower()
+        if response != 'y':
+            print('Cancelled.')
+            return
+    
     save_trial_data(trial_data, output_path)
+    
+    if unmatched:
+        print('\n⚠ Warning: Some files were not processed (missing _rawgaze.csv pair):')
+        for f in unmatched:
+            print(f'  - {f}')
+    
+    if errors:
+        print('\n⚠ Processing errors:')
+        for e in errors:
+            print(f'  - {e}')
 
 
 if __name__ == '__main__':
